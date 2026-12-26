@@ -4,6 +4,7 @@ const $ = selector => document.querySelector(selector);
 const modal = $('#modal');
 const promptBox = $('#prompt');
 const key = 'posekit.draft.v1';
+const numberOrder = new Intl.Collator('en', { numeric: true });
 const blank = () => ({ id: null, title: '人像摆姿速查卡', per_page: 12, codes: [] });
 let draft = blank();
 let poses = [], categories = [], decks = [], visible = [];
@@ -50,6 +51,13 @@ async function request(path, method = 'GET', body) {
 
 async function refresh(first = false) {
   ({ poses, categories, decks } = await request('library'));
+  if (!categories[0]?.prefix) {
+    // An already running server can serve new JS before its database upgrade.
+    document.querySelectorAll('button, input, select').forEach(el => el.disabled = true);
+    $('#poses').innerHTML = `<div class="empty"><h3>请重启工坊以启用分类编号</h3>
+      在原服务的终端按 Control+C，重新双击 start.command，再刷新此页。<br>原有卡组和草稿会保留。</div>`;
+    return;
+  }
   byCode = new Map(poses.map(p => [p.code, p]));
   groups = new Map(categories.map(c => [c.id, c]));
   if (first) {
@@ -71,14 +79,15 @@ function persist() {
 }
 
 function renderCategories() {
-  const item = (id, label, count, glyph = id) => `<button data-action="filter" data-value="${id}"
+  const item = (id, label, count, marker) => `<button data-action="filter" data-value="${id}"
       aria-pressed="${filter === id}" class="category ${filter === id ? 'active' : ''}">
-    ${icon(glyph, 19)}<span>${label}</span><small>${count}</small></button>`;
+    ${marker}<span>${label}</span><small>${count}</small></button>`;
   $('#categories').innerHTML = `
-    ${item('all', '全部姿势', poses.length, 'grid')}
-    ${item('favorites', '我的收藏', poses.filter(p => p.favorite).length, 'heart')}
+    ${item('all', '全部姿势', poses.length, icon('grid', 19))}
+    ${item('favorites', '我的收藏', poses.filter(p => p.favorite).length, icon('heart', 19))}
     <h3>姿势分类</h3>
-    ${categories.map(c => item(c.id, c.name, poses.filter(p => p.category === c.id).length)).join('')}`;
+    ${categories.map(c => item(c.id, c.name, poses.filter(p => p.category === c.id).length,
+      `<b class="prefix" style="color:${c.color}">${c.prefix}</b>`)).join('')}`;
 }
 
 function favoriteButton(p) {
@@ -91,7 +100,7 @@ function poseCard(p) {
   const added = selected(p.code);
   return `<article class="pose ${added ? 'added' : ''}" data-code="${p.code}">
     <button class="pose-open" data-action="detail" data-value="${p.code}" aria-label="查看${esc(p.title)}">
-      <span class="code">${p.code}</span>
+      <span class="code">${p.display_code}</span>
       <span class="art"><img src="${image(p)}" loading="lazy" alt="${esc(p.title)}"></span>
       <span class="caption"><b>${esc(p.title)}</b><span class="tag" style="--dot:${group.color}">${group.name}</span></span>
       ${display === 'list' ? `<span class="action-text">${esc([p.step1, p.step2, p.step3].join('，'))}</span>` : ''}
@@ -105,9 +114,10 @@ function renderPoses() {
   const query = $('#search').value.toLowerCase().trim();
   visible = poses.filter(p => {
     const match = filter === 'all' || (filter === 'favorites' ? p.favorite : filter === p.category);
-    return match && [p.code, p.title, p.step1, p.step2, p.step3, p.eyes, p.camera, groups.get(p.category).name]
+    return match && [p.display_code, p.title, p.step1, p.step2, p.step3, p.eyes, p.camera, groups.get(p.category).name]
       .join(' ').toLowerCase().includes(query);
   });
+  if ($('#sort').value === 'code') visible.sort((a, b) => numberOrder.compare(a.display_code, b.display_code));
   if ($('#sort').value === 'new') visible.reverse();
   if ($('#sort').value === 'title') visible.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
   $('#heading').textContent = groups.get(filter)?.name || (filter === 'all' ? '全部姿势' : '我的收藏');
@@ -149,7 +159,7 @@ function renderDraft(redraw = true) {
       <span class="handle" draggable="true" title="拖动排序">${icon('grip', 16)}</span>
       <button data-action="detail" data-value="${code}" draggable="true" class="mini">
         <img alt="" draggable="false" src="${image(p)}">
-        <span><b>${esc(p.title)}</b><small>${code} · ${groups.get(p.category).name}</small></span>
+        <span><b>${esc(p.title)}</b><small>${p.display_code} · ${groups.get(p.category).name}</small></span>
       </button>
       <div class="move">
         ${i ? button('move-up', '上移' + p.title, 'up', code) : ''}
@@ -253,7 +263,7 @@ function detail(code) {
     <div class="detail-body">
       <div class="detail-art"><img src="${image(p, false)}" alt="${esc(p.title)}">${favoriteButton(p)}</div>
       <section>
-        <div class="row"><span class="code">${code}</span><span class="tag" style="--dot:${category.color}">${category.name}</span></div>
+        <div class="row"><span class="code">${p.display_code}</span><span class="tag" style="--dot:${category.color}">${category.name}</span></div>
         <h1>${esc(p.title)}</h1>
         <h3>动作口令</h3>
         <ol>${[p.step1, p.step2, p.step3].map(s => `<li>${esc(s)}</li>`).join('')}</ol>
@@ -275,7 +285,7 @@ function edit(code) {
   const field = (name, label, placeholder, limit = 10) =>
     `<label>${label}<input name="${name}" maxlength="${limit}" value="${esc(p?.[name])}" required
       placeholder="${placeholder}" pattern=".*\\S.*" title="请填写有效内容"></label>`;
-  show('editor', `${heading(p ? `编辑姿势 · ${code}` : '添加姿势')}
+  show('editor', `${heading(p ? `编辑姿势 · ${p.display_code}` : '添加姿势')}
     <form id="pose-form">
       <div class="edit-body">
         <div class="upload-pane">
@@ -291,7 +301,7 @@ function edit(code) {
             ${field('title', '姿势名称', '如：交叉点地')}
             <label>分类<select name="category" required>
               <option value="" disabled ${chosen ? '' : 'selected'}>选择分类</option>
-              ${categories.map(c => `<option value="${c.id}" ${c.id === chosen ? 'selected' : ''}>${c.name}</option>`).join('')}
+              ${categories.map(c => `<option value="${c.id}" ${c.id === chosen ? 'selected' : ''}>${c.prefix} · ${c.name}</option>`).join('')}
             </select></label>
           </div>
           ${field('step1', '动作口令 1', '如：右手插兜', 12)}
@@ -332,7 +342,7 @@ function edit(code) {
     const submit = e.submitter || e.target.querySelector('[type="submit"]');
     submit.disabled = true;
     try {
-      await request(p ? `poses/${code}` : 'poses', p ? 'PUT' : 'POST', body);
+      const result = await request(p ? `poses/${code}` : 'poses', p ? 'PUT' : 'POST', body);
       if (!p) {
         $('#search').value = '';
         $('#sort').value = 'new';
@@ -341,7 +351,9 @@ function edit(code) {
       }
       await refresh();
       modal.close();
-      toast(p ? '已更新姿势，关联的速查卡已同步' : '姿势已加入资产库');
+      const number = byCode.get(result.code).display_code;
+      if (p && p.display_code !== number) toast(`编号已从 ${p.display_code} 改为 ${number}，关联的速查卡已同步`);
+      else toast(p ? '已更新姿势，关联的速查卡已同步' : `${number} 已加入资产库`);
     } catch (err) { toast(err.message, true); }
     finally { submit.disabled = false; }
   };
@@ -432,12 +444,12 @@ async function renderPage(page) {
 
 function preview() {
   payload();
-  const low = draft.codes.filter(code => {
-    const [l, t, r, b] = byCode.get(code).box;
+  const low = draft.codes.map(code => byCode.get(code)).filter(p => {
+    const [l, t, r, b] = p.box;
     const width = draft.per_page === 6 ? 44.6 : 28.6;
     const height = draft.per_page === 12 ? 57.8 : 80.3;
     return Math.max((r - l) / width, (b - t) / height) * 25.4 < 300;
-  });
+  }).map(p => p.display_code);
   show('preview', `${heading('打印预览')}
     <div class="preview-body">
       <div class="proof">
@@ -483,7 +495,7 @@ async function download(kind, target) {
 
 function guide() {
   show('guide-dialog', `${heading('使用指南')}<section>
-    <h3>01　管理姿势</h3><p>点击插画查看三步口令、视线和机位，也能编辑分类、更换图片或删除。编号固定，修改分类不会改变编号。</p>
+    <h3>01　管理姿势</h3><p>点击插画查看口令、编辑分类或更换图片。编号由分类字母和序号组成，例如 A01 是站姿。修改分类会自动换号，关联的速查卡同步更新。改回原分类可恢复原编号。</p>
     <h3>02　编排速查卡</h3><p>点 ＋ 加入，点 ✓ 移除。「全部加入」会按当前筛选顺序追加。拖动已选姿势或用上下箭头排序，选择每页 6、9 或 12 式，自动分页。</p>
     <h3>03　保存与打印</h3><p>标题可直接修改。保存到「我的速查卡」后可以继续编辑或另存。预览时点击纸张放大，导出 PDF 或 300 DPI PNG。</p>
     <h3>本地存储</h3><p>草稿保留在当前浏览器。资产和已保存的速查卡存放在本机，备份时请保留项目中的 data 和 assets 文件夹。</p>

@@ -128,7 +128,7 @@ def icon(c, x, y, kind, color, w=4.05):
 
 
 def card(c, x, y, w, h, pose, preview):
-    _, group, color = library.CATEGORIES[pose["category"]]
+    _, _, group, color = library.CATEGORIES[pose["category"]]
     line(c, x, y, x, y + h)
     line(c, x + w, y, x + w, y + h)
     line(c, x, y + h, x + w, y + h)
@@ -144,7 +144,7 @@ def card(c, x, y, w, h, pose, preview):
         return y + offset * h / 65
 
     code_width = 12.4 * zoom
-    label(c, tx, baseline(9), pose["code"], code_width - .6, 14 * zoom, "Num", color)
+    label(c, tx, baseline(9), pose["display_code"], code_width - .6, 14 * zoom, "Num", color)
     label(c, tx + code_width, baseline(8.75), group, tw - code_width, 8.8 * zoom, "Hei", color)
     label(c, tx, baseline(17.1), pose["title"], tw, 14 * zoom, "Song", INK)
     for n, key in enumerate(("step1", "step2", "step3")):

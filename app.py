@@ -56,8 +56,8 @@ def library():
     with lib.connect() as db:
         db.execute("BEGIN")
         return {
-            "categories": [{"id": key, "name": names[0], "color": names[2]}
-                           for key, names in lib.CATEGORIES.items()],
+            "categories": [{"id": key, "prefix": prefix, "name": name, "color": color}
+                           for key, (prefix, name, _, color) in lib.CATEGORIES.items()],
             "poses": lib.list_poses(db),
             "decks": lib.list_decks(db),
         }
@@ -108,6 +108,7 @@ def update_pose(code: str, fields: str = Form(), image: UploadFile | None = File
     with lib.connect() as db:
         if not db.execute(f"UPDATE poses SET {changes} WHERE code=:code", dict(data, code=code)).rowcount:
             raise HTTPException(404, "未找到姿势")
+        lib.assign_number(db, code, pose.category)
     return {"code": code}
 
 

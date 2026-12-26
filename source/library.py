@@ -12,31 +12,23 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / "data/library.sqlite3"
 
-# Display name, print label and accent. A pose's stable code is not its category.
+# The internal code identifies the image and deck references, not the printed number.
+# Prefix, display name, print label and accent.
 CATEGORIES = {
-    "standing": ("站姿", "站姿", "#B95068"),
-    "sitting": ("坐姿", "坐姿", "#3975B1"),
-    "leaning": ("靠墙、倚靠栏杆", "靠墙倚栏", "#237F74"),
-    "squatting": ("蹲姿", "蹲姿", "#95633C"),
-    "kneeling": ("跪姿", "跪姿", "#9D5189"),
-    "lying": ("躺姿、侧卧", "躺姿侧卧", "#507FAB"),
-    "motion": ("行走、动态抓拍", "行走动态", "#B56633"),
-    "back": ("回头、背影", "回头背影", "#7856A6"),
-    "table": ("趴在桌面", "趴在桌面", "#986246"),
-    "stairs": ("借助楼梯、台阶", "楼梯台阶", "#377C91"),
-    "props": ("与道具互动", "道具互动", "#977029"),
-    "other": ("其他", "其他", "#586374"),
+    "standing": ("A", "站姿", "站姿", "#B95068"),
+    "sitting": ("B", "坐姿", "坐姿", "#3975B1"),
+    "leaning": ("C", "靠墙、倚靠栏杆", "靠墙倚栏", "#237F74"),
+    "squatting": ("D", "蹲姿", "蹲姿", "#95633C"),
+    "kneeling": ("E", "跪姿", "跪姿", "#9D5189"),
+    "lying": ("F", "躺姿、侧卧", "躺姿侧卧", "#507FAB"),
+    "motion": ("G", "行走、动态抓拍", "行走动态", "#B56633"),
+    "back": ("H", "回头、背影", "回头背影", "#7856A6"),
+    "table": ("I", "趴在桌面", "趴在桌面", "#986246"),
+    "stairs": ("J", "借助楼梯、台阶", "楼梯台阶", "#377C91"),
+    "props": ("K", "与道具互动", "道具互动", "#977029"),
+    "other": ("L", "其他", "其他", "#586374"),
 }
-LEGACY_TYPES = {
-    "B04": "props", "B06": "stairs",
-    "C01": "leaning", "C02": "leaning",
-    "C03": "motion", "C04": "motion",
-    "C05": "back", "C06": "back",
-}
-
-
-def legacy_category(code):
-    return LEGACY_TYPES.get(code, {"A": "standing", "B": "sitting"}.get(code[0], "other"))
+CATEGORY_BY_PREFIX = {values[0]: key for key, values in CATEGORIES.items()}
 
 
 class Fields(BaseModel):
@@ -148,27 +140,57 @@ def insert_pose(db, fields, picture, code=None):
     if not code:
         code = f"P{row_id:03d}"
         db.execute("UPDATE poses SET code=? WHERE id=?", (code, row_id))
+        assign_number(db, code, fields.category)
     return code
 
 
-def _illustrations(filename, *, legacy=False):
+def _illustrations(filename):
     for line in (ROOT / "source" / filename).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        code, *values = line.split()
-        category = legacy_category(code) if legacy else values.pop(0)
-        title, step1, step2, step3, eyes, camera = values
+        number, code, title, step1, step2, step3, eyes, camera = line.split()
+        category = CATEGORY_BY_PREFIX[number[0]]
         fields = PoseFields(title=title, category=category, step1=step1, step2=step2,
                             step3=step3, eyes=eyes, camera=camera)
-        yield code, fields
+        yield code, fields, int(number[1:])
 
 
-def _add_illustrations(db, filename, *, legacy=False):
+def _add_illustrations(db, filename):
     codes = []
-    for code, fields in _illustrations(filename, legacy=legacy):
+    for code, fields, _ in _illustrations(filename):
         insert_pose(db, fields, prepare_image(original(code).read_bytes(), seed=True), code)
         codes.append(code)
     return codes
+
+
+def assign_number(db, code, category):
+    # Called inside the pose write transaction. Returning to a category restores its number.
+    db.execute("""
+        INSERT INTO pose_numbers(code, category, serial)
+        SELECT ?, ?, COALESCE(MAX(serial), 0) + 1 FROM pose_numbers WHERE category=?
+        ON CONFLICT(code, category) DO NOTHING
+    """, (code, category, category))
+
+
+def _install_numbers(db):
+    # Reserve even deleted or recategorized originals so printed references never shift.
+    db.execute("""
+        CREATE TABLE pose_numbers(
+            code TEXT NOT NULL, category TEXT NOT NULL, serial INTEGER NOT NULL CHECK(serial > 0),
+            PRIMARY KEY(code, category), UNIQUE(category, serial)
+        )
+    """)
+    for filename in ("poses.txt", "poses-v2.txt"):
+        db.executemany("INSERT INTO pose_numbers(code, category, serial) VALUES(?,?,?)",
+                       ((code, fields.category, serial) for code, fields, serial in _illustrations(filename)))
+    for row in db.execute("SELECT code, category FROM poses ORDER BY id"):
+        assign_number(db, row["code"], row["category"])
+
+
+def _numbered_pose(row):
+    pose = dict(row, box=json.loads(row["box"]))
+    pose["display_code"] = f"{CATEGORIES[row['category']][0]}{pose.pop('serial'):02d}"
+    return pose
 
 
 def _refresh_portraits(db, version):
@@ -183,10 +205,10 @@ def _refresh_portraits(db, version):
         "D18": "转身甩发 右脚站稳 左脚点地转身 双臂顺势摆动 笑看右侧 斜前方连拍",
     }
     cues = ("title", "step1", "step2", "step3", "eyes", "camera")
-    sources = dict(_illustrations("poses.txt", legacy=True))
+    sources = list(_illustrations("poses.txt"))
     if version >= 2:
-        sources.update(_illustrations("poses-v2.txt"))
-    for code, fields in sources.items():
+        sources.extend(_illustrations("poses-v2.txt"))
+    for code, fields, _ in sources:
         if code not in previous:
             continue
         row = db.execute("SELECT * FROM poses WHERE code=? AND image IS NULL", (code,)).fetchone()
@@ -216,8 +238,9 @@ def initialize():
             save_deck(db, Deck(title="人像摆姿速查卡 · 场景篇", per_page=12, codes=codes))
         if 0 < version < 3:
             _refresh_portraits(db, version)
-        if version < 3:
-            db.execute("PRAGMA user_version=3")
+        if version < 4:
+            _install_numbers(db)
+            db.execute("PRAGMA user_version=4")
 
 
 def _create_original_library(db):
@@ -238,7 +261,7 @@ def _create_original_library(db):
             per_page INTEGER NOT NULL, codes TEXT NOT NULL
         )
     """)
-    codes = _add_illustrations(db, "poses.txt", legacy=True)
+    codes = _add_illustrations(db, "poses.txt")
     save_deck(db, Deck(title="人像摆姿速查卡", per_page=12, codes=codes))
     save_deck(db, Deck(title="日常人像速查卡", per_page=6,
                        codes=["A01", "A06", "B01", "B03", "C02", "C05"]))
@@ -247,9 +270,9 @@ def _create_original_library(db):
 def list_poses(db):
     rows = db.execute("""
         SELECT code,title,category,step1,step2,step3,eyes,camera,favorite,version,
-               width,height,box FROM poses ORDER BY id
+               width,height,box,serial FROM poses JOIN pose_numbers USING(code,category) ORDER BY id
     """)
-    return [dict(row, favorite=bool(row["favorite"]), box=json.loads(row["box"])) for row in rows]
+    return [dict(_numbered_pose(row), favorite=bool(row["favorite"])) for row in rows]
 
 
 def list_decks(db):
@@ -298,6 +321,7 @@ def print_poses(db, codes, *, preview=False):
     for code in codes:
         row = db.execute(f"""
             SELECT code,title,category,step1,step2,step3,eyes,camera,
-                   width,height,box,{image_column} FROM poses WHERE code=?
+                   width,height,box,serial,{image_column}
+            FROM poses JOIN pose_numbers USING(code,category) WHERE code=?
         """, (code,)).fetchone()
-        yield dict(row, box=json.loads(row["box"]))
+        yield _numbered_pose(row)

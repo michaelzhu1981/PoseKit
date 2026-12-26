@@ -97,6 +97,7 @@ nav button.active::after {
   color: var(--text); margin-bottom: 3px; font-weight: 450; border-radius: 9px; white-space: nowrap;
 }
 .category .icon { color: #7c8293; }
+.category .prefix { min-width: 19px; font: 700 15px/1.4 -apple-system, sans-serif; }
 .category small { margin-left: auto; color: #949aac; font: 500 13px/1.4 -apple-system, sans-serif; }
 .category:hover { background: var(--paper); }
 .category.active { color: var(--accent); background: var(--tint); font-weight: 600; }
