@@ -151,42 +151,57 @@ def insert_pose(db, fields, picture, code=None):
     return code
 
 
+def _add_illustrations(db, filename, *, legacy=False):
+    codes = []
+    for line in (ROOT / "source" / filename).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        code, *values = line.split()
+        category = legacy_category(code) if legacy else values.pop(0)
+        title, step1, step2, step3, eyes, camera = values
+        fields = PoseFields(title=title, category=category, step1=step1, step2=step2,
+                            step3=step3, eyes=eyes, camera=camera)
+        insert_pose(db, fields, prepare_image(original(code).read_bytes(), seed=True), code)
+        codes.append(code)
+    return codes
+
+
 def initialize():
+    """Install each collection once, in the same transaction as its deck and version."""
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("PRAGMA user_version").fetchone()[0]:
-            return
-        db.execute("""
-            CREATE TABLE poses(
-                id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE,
-                title TEXT NOT NULL, category TEXT NOT NULL,
-                step1 TEXT NOT NULL, step2 TEXT NOT NULL, step3 TEXT NOT NULL,
-                eyes TEXT NOT NULL, camera TEXT NOT NULL,
-                favorite INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
-                width INTEGER NOT NULL, height INTEGER NOT NULL, box TEXT NOT NULL,
-                thumb BLOB NOT NULL, image BLOB
-            )
-        """)
-        db.execute("""
-            CREATE TABLE decks(
-                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
-                per_page INTEGER NOT NULL, codes TEXT NOT NULL
-            )
-        """)
-        codes = []
-        for line in (ROOT / "source/poses.txt").read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            code, title, step1, step2, step3, eyes, camera = line.split()
-            fields = PoseFields(title=title, category=legacy_category(code),
-                                step1=step1, step2=step2, step3=step3, eyes=eyes, camera=camera)
-            insert_pose(db, fields, prepare_image(original(code).read_bytes(), seed=True), code)
-            codes.append(code)
-        save_deck(db, Deck(title="人像摆姿速查卡", per_page=12, codes=codes))
-        save_deck(db, Deck(title="日常人像速查卡", per_page=6,
-                           codes=["A01", "A06", "B01", "B03", "C02", "C05"]))
-        db.execute("PRAGMA user_version=1")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            _create_original_library(db)
+        if version < 2:
+            codes = _add_illustrations(db, "poses-v2.txt")
+            save_deck(db, Deck(title="人像摆姿速查卡 · 场景篇", per_page=12, codes=codes))
+            db.execute("PRAGMA user_version=2")
+
+
+def _create_original_library(db):
+    db.execute("""
+        CREATE TABLE poses(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE,
+            title TEXT NOT NULL, category TEXT NOT NULL,
+            step1 TEXT NOT NULL, step2 TEXT NOT NULL, step3 TEXT NOT NULL,
+            eyes TEXT NOT NULL, camera TEXT NOT NULL,
+            favorite INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
+            width INTEGER NOT NULL, height INTEGER NOT NULL, box TEXT NOT NULL,
+            thumb BLOB NOT NULL, image BLOB
+        )
+    """)
+    db.execute("""
+        CREATE TABLE decks(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+            per_page INTEGER NOT NULL, codes TEXT NOT NULL
+        )
+    """)
+    codes = _add_illustrations(db, "poses.txt", legacy=True)
+    save_deck(db, Deck(title="人像摆姿速查卡", per_page=12, codes=codes))
+    save_deck(db, Deck(title="日常人像速查卡", per_page=6,
+                       codes=["A01", "A06", "B01", "B03", "C02", "C05"]))
 
 
 def list_poses(db):

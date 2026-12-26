@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -48,17 +49,59 @@ class PoseKitTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["code"]
 
-    def test_migration(self):
+    def test_bundled_poses(self):
         state = self.state()
         categories = {p["code"]: p["category"] for p in state["poses"]}
-        self.assertEqual(len(categories), 24)
+        self.assertEqual(len(categories), 48)
         self.assertEqual(len(state["categories"]), 12)
         self.assertNotIn("other", categories.values())
         self.assertEqual([categories[f"C0{i}"] for i in range(1, 7)],
                          ["leaning", "leaning", "motion", "motion", "back", "back"])
         self.assertEqual(categories["B06"], "stairs")
         self.assertEqual(categories["B04"], "props")
-        self.assertEqual(state["decks"][-1]["codes"], list(categories))
+        self.assertEqual(state["decks"][-1]["codes"], list(categories)[:24])
+        self.assertEqual(state["decks"][1]["codes"], ["A01", "A06", "B01", "B03", "C02", "C05"])
+        extra = state["decks"][0]
+        self.assertEqual(extra["per_page"], 12)
+        self.assertEqual(extra["codes"], [f"D{i:02}" for i in range(1, 25)])
+        self.assertEqual(Counter(categories[code] for code in extra["codes"]),
+                         dict(squatting=3, kneeling=3, lying=3, table=3, standing=1,
+                              sitting=1, leaning=2, motion=2, back=2, stairs=2, props=2))
+        for page in (1, 2):
+            result = self.client.post(f"/api/render/preview?page={page}", json={
+                k: extra[k] for k in ("title", "per_page", "codes")
+            })
+            result.raise_for_status()
+            self.assertEqual(Image.open(io.BytesIO(result.content)).size, (1191, 1684))
+
+    def test_upgrade_preserves_local_changes_and_does_not_reseed(self):
+        with patch.object(lib, "DATABASE", Path(self.tmp.name) / "old.sqlite3"):
+            with lib.connect() as db:
+                lib._create_original_library(db)
+                db.execute("PRAGMA user_version=1")
+            uploaded = self.add()
+            self.client.put("/api/poses/A01/favorite?value=true").raise_for_status()
+            self.client.put("/api/poses/A01", data={"fields": json.dumps(self.fields)}).raise_for_status()
+            self.client.delete("/api/poses/A02").raise_for_status()
+            custom = dict(self.deck, codes=[uploaded, "C05", "A01"])
+            self.client.post("/api/decks", json=custom).raise_for_status()
+            before = self.state()
+            # Missing artwork must not leave partial data or advance the version.
+            original = lib.original
+            with patch.object(lib, "original", lambda c: original("missing" if c == "D02" else c)):
+                with self.assertRaises(FileNotFoundError):
+                    lib.initialize()
+            self.assertEqual(self.state(), before)
+            lib.initialize()
+            after = self.state()
+            self.assertEqual(after["poses"][:-24], before["poses"])
+            self.assertEqual(after["decks"][1:], before["decks"])
+            self.assertEqual(len(after["decks"][0]["codes"]), 24)
+            self.assertEqual(self.client.get(f"/api/poses/{uploaded}/image").status_code, 200)
+            self.client.delete("/api/poses/D03").raise_for_status()
+            edited = self.state()
+            lib.initialize()
+            self.assertEqual(self.state(), edited)
 
     def test_lifecycle_and_references(self):
         code = self.add()
@@ -85,10 +128,10 @@ class PoseKitTest(unittest.TestCase):
         self.client.delete(url).raise_for_status()
         lib.initialize()
         state = self.state()
-        self.assertEqual(len(state["decks"]), 3)
+        self.assertEqual(len(state["decks"]), 4)
         self.assertEqual(state["decks"][0]["codes"], ["C05", "B02"])
         self.client.delete(deck_url).raise_for_status()
-        self.assertEqual(len(self.state()["decks"]), 2)
+        self.assertEqual(len(self.state()["decks"]), 3)
         self.assertNotEqual(self.add(), code)
 
     def test_invalid_inputs(self):
@@ -101,7 +144,7 @@ class PoseKitTest(unittest.TestCase):
             data = {"fields": json.dumps(dict(self.fields, category=category))}
             response = self.client.post("/api/poses", data=data, files={"image": image})
             self.assertEqual(response.status_code, 422)
-        self.assertEqual(len(self.state()["poses"]), 24)
+        self.assertEqual(len(self.state()["poses"]), 48)
         self.assertEqual(self.client.post("/api/render/preview?page=2", json=self.deck).status_code, 422)
 
     def test_preview_and_pdf(self):
