@@ -151,8 +151,7 @@ def insert_pose(db, fields, picture, code=None):
     return code
 
 
-def _add_illustrations(db, filename, *, legacy=False):
-    codes = []
+def _illustrations(filename, *, legacy=False):
     for line in (ROOT / "source" / filename).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -161,9 +160,47 @@ def _add_illustrations(db, filename, *, legacy=False):
         title, step1, step2, step3, eyes, camera = values
         fields = PoseFields(title=title, category=category, step1=step1, step2=step2,
                             step3=step3, eyes=eyes, camera=camera)
+        yield code, fields
+
+
+def _add_illustrations(db, filename, *, legacy=False):
+    codes = []
+    for code, fields in _illustrations(filename, legacy=legacy):
         insert_pose(db, fields, prepare_image(original(code).read_bytes(), seed=True), code)
         codes.append(code)
     return codes
+
+
+def _refresh_portraits(db, version):
+    # Only replace individual cues that still match the old print edition.
+    previous = {
+        "A11": "侧步扶腿 往右跨一步 弯右膝扶住大腿 左手叉腰 望向左侧 正面腰高平拍",
+        "A12": "迎风展臂 双脚分开站稳 张开双臂 掌心向前 仰头闭眼笑 正面略仰拍",
+        "C06": "插兜背影 背对镜头站好 双手插进后兜 左脚向侧面点地 平视正前方 正后方平拍",
+        "D01": "分膝低蹲 分开双脚蹲下 双肘搭在膝上 两手自然垂下 看镜头浅笑 正面略俯拍",
+        "D03": "侧蹲点地 屈膝蹲下 右脚向外伸 右手指尖点地 低头看指尖 斜前方略俯拍",
+        "D15": "倚墙枕腕 右侧靠墙站 右臂屈起贴墙 头轻靠右手腕 低头看脚边 正面平拍",
+        "D18": "转身甩发 右脚站稳 左脚点地转身 双臂顺势摆动 笑看右侧 斜前方连拍",
+    }
+    cues = ("title", "step1", "step2", "step3", "eyes", "camera")
+    sources = dict(_illustrations("poses.txt", legacy=True))
+    if version >= 2:
+        sources.update(_illustrations("poses-v2.txt"))
+    for code, fields in sources.items():
+        if code not in previous:
+            continue
+        row = db.execute("SELECT * FROM poses WHERE code=? AND image IS NULL", (code,)).fetchone()
+        if row is None:  # Deleted or replaced with a personal photo.
+            continue
+        data = prepare_image(original(code).read_bytes(), seed=True)
+        for key, old in zip(cues, previous[code].split(), strict=True):
+            data[key] = getattr(fields, key) if row[key] == old else row[key]
+        if any(row[key] != value for key, value in data.items()):
+            db.execute("""
+                UPDATE poses SET title=:title, step1=:step1, step2=:step2, step3=:step3,
+                    eyes=:eyes, camera=:camera, thumb=:thumb, width=:width, height=:height,
+                    box=:box, version=version+1 WHERE code=:code
+            """, dict(data, code=code))
 
 
 def initialize():
@@ -177,7 +214,10 @@ def initialize():
         if version < 2:
             codes = _add_illustrations(db, "poses-v2.txt")
             save_deck(db, Deck(title="人像摆姿速查卡 · 场景篇", per_page=12, codes=codes))
-            db.execute("PRAGMA user_version=2")
+        if 0 < version < 3:
+            _refresh_portraits(db, version)
+        if version < 3:
+            db.execute("PRAGMA user_version=3")
 
 
 def _create_original_library(db):

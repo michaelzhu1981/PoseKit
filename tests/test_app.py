@@ -103,6 +103,33 @@ class PoseKitTest(unittest.TestCase):
             lib.initialize()
             self.assertEqual(self.state(), edited)
 
+    def test_portrait_revision_refreshes_only_bundled_content(self):
+        defaults = {p["code"]: p for p in self.state()["poses"]}
+        self.client.put("/api/poses/D15", data={"fields": json.dumps(self.fields)},
+                        files={"image": picture()}).raise_for_status()
+        self.client.delete("/api/poses/C06").raise_for_status()
+        with lib.connect() as db:
+            db.execute("PRAGMA user_version=2")
+            db.execute("""UPDATE poses SET title='分膝低蹲', step1='分开双脚蹲下',
+                          eyes='看窗外', category='other', favorite=1, box='[0,0,1,1]',
+                          thumb=x'00' WHERE code='D01'""")
+            db.execute("UPDATE poses SET step2='弯右膝扶住大腿' WHERE code='A11'")
+        before = self.state()
+        lib.initialize()
+        after = self.state()
+        poses = {p["code"]: p for p in after["poses"]}
+        self.assertEqual(after["decks"], before["decks"])
+        self.assertNotIn("C06", poses)
+        self.assertEqual(poses["D01"], dict(defaults["D01"], eyes="看窗外", category="other",
+                                            favorite=True, version=2))
+        self.assertEqual(poses["A11"], dict(defaults["A11"], version=2))
+        self.assertEqual(poses["D15"], next(p for p in before["poses"] if p["code"] == "D15"))
+        thumb = self.client.get("/api/poses/D01/image?thumb=true")
+        self.assertEqual(thumb.content, lib.prepare_image(lib.original("D01").read_bytes(),
+                                                         seed=True)["thumb"])
+        lib.initialize()
+        self.assertEqual(self.state(), after)
+
     def test_lifecycle_and_references(self):
         code = self.add()
         url = f"/api/poses/{code}"
