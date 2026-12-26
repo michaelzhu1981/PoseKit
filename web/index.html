@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#6454e8">
+  <title>PoseKit · 人像摆姿工坊</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="mobile-menu icon-button" data-action="categories" aria-label="打开分类"><i data-icon="menu"></i></button>
+    <a class="brand" href="/" aria-label="PoseKit 首页"><img src="/mark.svg" alt="">PoseKit</a>
+    <nav>
+      <button data-action="library" class="active"><i data-icon="grid"></i>姿势资产库</button>
+      <button data-action="decks"><i data-icon="cards"></i>我的速查卡</button>
+    </nav>
+    <div class="top-actions">
+      <button class="guide" data-action="guide" aria-label="使用指南"><i data-icon="help"></i><span>使用指南</span></button>
+      <button class="primary" data-action="add" aria-label="添加姿势"><i data-icon="plus"></i><span>添加姿势</span></button>
+    </div>
+  </header>
+  <div class="workspace">
+    <div id="shade" data-action="dismiss"></div>
+    <aside class="sidebar" id="categories" aria-label="分类筛选"></aside>
+    <main>
+      <section class="toolbar">
+        <div class="row">
+          <h1 id="heading">全部姿势</h1><span id="total" class="counter">0</span>
+          <div class="spacer"></div>
+          <button class="quiet accent" data-action="all"><i data-icon="addAll"></i>全部加入</button>
+          <div class="views">
+            <button class="icon-button active" data-action="grid" title="网格视图" aria-label="网格视图"><i data-icon="grid"></i></button>
+            <button class="icon-button" data-action="list" title="列表视图" aria-label="列表视图"><i data-icon="list"></i></button>
+          </div>
+        </div>
+        <div class="filters">
+          <label class="search"><i data-icon="search"></i>
+            <input type="search" id="search" aria-label="搜索姿势" placeholder="搜索姿势名称、编号或动作口令">
+          </label>
+          <label class="sort"><i data-icon="sort"></i>
+            <select id="sort" aria-label="排序">
+              <option value="code">编号顺序</option>
+              <option value="new">最新添加</option>
+              <option value="title">名称顺序</option>
+            </select>
+            <i data-icon="down"></i>
+          </label>
+        </div>
+      </section>
+      <section id="poses" class="grid" aria-label="姿势列表"></section>
+    </main>
+    <aside class="builder" aria-label="速查卡编排">
+      <div class="builder-head">
+        <div class="row">
+          <h2><i data-icon="stack"></i>速查卡编排</h2>
+          <div class="spacer"></div>
+          <button class="quiet" data-action="new"><i data-icon="new"></i>新建</button>
+          <button class="icon-button mobile-close" data-action="dismiss" aria-label="关闭编排"><i data-icon="close"></i></button>
+        </div>
+        <label class="title-input">
+          <input id="title" aria-label="速查卡标题" placeholder="输入速查卡标题" maxlength="28">
+          <i data-icon="edit"></i>
+        </label>
+        <div class="layout-head">每页排版</div>
+        <div class="layouts" id="layouts"></div>
+      </div>
+      <div class="selection-head row">
+        <h3>已选姿势</h3><span class="counter" id="count">0</span>
+        <div class="spacer"></div>
+        <button class="quiet" data-action="clear">清空</button>
+      </div>
+      <ol id="selected" aria-label="已选姿势，可拖动排序"></ol>
+      <footer class="builder-actions">
+        <div class="summary"><i data-icon="file"></i><span id="summary"></span><span class="spacer"></span>300 DPI</div>
+        <div class="row">
+          <button class="secondary" data-action="save"><i data-icon="save"></i>保存</button>
+          <button class="primary" data-action="preview"><i data-icon="download"></i>预览与导出</button>
+        </div>
+      </footer>
+    </aside>
+  </div>
+  <button class="primary mobile-tray" data-action="builder"><i data-icon="stack"></i>速查卡编排 <span id="mobile-count"></span><i data-icon="up"></i></button>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <dialog id="prompt" aria-labelledby="prompt-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

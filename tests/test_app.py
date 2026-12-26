@@ -1,0 +1,149 @@
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pypdfium2 as pdfium
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import app
+from source import library as lib
+
+
+def picture(color="navy", size=(256, 400)):
+    output = io.BytesIO()
+    Image.new("RGBA", size, color).save(output, "PNG")
+    return ("pose.png", output.getvalue(), "image/png")
+
+
+class PoseKitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        seed = Path(cls.tmp.name) / "seed.sqlite3"
+        with patch.object(lib, "DATABASE", seed):
+            lib.initialize()
+        cls.seed = seed.read_bytes()
+
+    def setUp(self):
+        database = Path(self.tmp.name) / "test.sqlite3"
+        database.write_bytes(self.seed)
+        self.enterContext(patch.object(lib, "DATABASE", database))
+        self.client = self.enterContext(TestClient(app, headers={"X-PoseKit": "1"}))
+        self.fields = dict(title="蹲姿示例", step1="屈膝", step2="蹲下", step3="保持平衡",
+                           category="squatting", eyes="看向镜头", camera="斜前方45°平拍")
+        self.deck = dict(title="自由编排", codes=["C05", "B01", "A01"], per_page=9)
+
+    def state(self):
+        return self.client.get("/api/library").json()
+
+    def add(self):
+        response = self.client.post("/api/poses", data={"fields": json.dumps(self.fields)},
+                                    files={"image": picture()})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["code"]
+
+    def test_migration(self):
+        state = self.state()
+        categories = {p["code"]: p["category"] for p in state["poses"]}
+        self.assertEqual(len(categories), 24)
+        self.assertEqual(len(state["categories"]), 12)
+        self.assertNotIn("other", categories.values())
+        self.assertEqual([categories[f"C0{i}"] for i in range(1, 7)],
+                         ["leaning", "leaning", "motion", "motion", "back", "back"])
+        self.assertEqual(categories["B06"], "stairs")
+        self.assertEqual(categories["B04"], "props")
+        self.assertEqual(state["decks"][-1]["codes"], list(categories))
+
+    def test_lifecycle_and_references(self):
+        code = self.add()
+        url = f"/api/poses/{code}"
+        self.client.put(f"{url}/favorite?value=true").raise_for_status()
+        self.fields.update(title="跪姿示例", category="kneeling")
+        self.client.put(url, data={"fields": json.dumps(self.fields)}).raise_for_status()
+        self.assertEqual(Image.open(io.BytesIO(self.client.get(url + "/image").content)).size, (256, 400))
+        self.client.put(url, data={"fields": json.dumps(self.fields)},
+                        files={"image": picture("green", (500, 580))}).raise_for_status()
+        lib.initialize()
+        pose = self.state()["poses"][-1]
+        self.assertTrue(pose["favorite"])
+        self.assertEqual((pose["code"], pose["category"], pose["version"]), (code, "kneeling", 2))
+        self.assertEqual(pose["width"], 500)
+        self.assertEqual(self.client.get(url + "/image?thumb=true").headers["content-type"], "image/webp")
+        deck = dict(self.deck, codes=[code])
+        saved = self.client.post("/api/decks", json=deck).json()
+        self.client.post("/api/decks", json=deck).raise_for_status()
+        deck["codes"] = ["C05", code, "B02"]
+        deck_url = f"/api/decks/{saved['id']}"
+        self.client.put(deck_url, json=deck).raise_for_status()
+        self.assertEqual(self.state()["decks"][1]["codes"], deck["codes"])
+        self.client.delete(url).raise_for_status()
+        lib.initialize()
+        state = self.state()
+        self.assertEqual(len(state["decks"]), 3)
+        self.assertEqual(state["decks"][0]["codes"], ["C05", "B02"])
+        self.client.delete(deck_url).raise_for_status()
+        self.assertEqual(len(self.state()["decks"]), 2)
+        self.assertNotEqual(self.add(), code)
+
+    def test_invalid_inputs(self):
+        for change in ({"codes": []}, {"codes": ["A01", "A01"]}, {"codes": ["C99"]},
+                       {"title": "  "}, {"per_page": 4}, {"title": "无效😀"}):
+            deck = dict(self.deck, **change)
+            self.assertEqual(self.client.post("/api/decks", json=deck).status_code, 422)
+        for category, image in (("unknown", picture()), ("lying", picture("white")),
+                                ("sitting", ("pose.png", b"not a PNG", "image/png"))):
+            data = {"fields": json.dumps(dict(self.fields, category=category))}
+            response = self.client.post("/api/poses", data=data, files={"image": image})
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(len(self.state()["poses"]), 24)
+        self.assertEqual(self.client.post("/api/render/preview?page=2", json=self.deck).status_code, 422)
+
+    def test_preview_and_pdf(self):
+        code = self.add()
+        deck = dict(self.deck, codes=[code, "C03", "A01", "B02", "C01", "A02", "C05"], per_page=6)
+        response = self.client.post("/api/render/pdf", json=deck)
+        response.raise_for_status()
+        self.assertIn(b"/FontFile2", response.content)
+        self.assertIn(b"/DuplexFlipLongEdge", response.content)
+        with pdfium.PdfDocument(response.content) as pdf:
+            self.assertEqual(len(pdf), 2)
+            first, last = pdf[0], pdf[1]
+            for actual, expected in zip(first.get_size(), (595.276, 841.89)):
+                self.assertAlmostEqual(actual, expected, places=2)
+            text = first.get_textpage().get_text_bounded()
+            self.assertIn("蹲姿示例", text)
+            self.assertLess(text.index("C03"), text.index("A01"))
+            self.assertNotIn("C05", text)
+            self.assertIn("行走回眸", last.get_textpage().get_text_bounded())
+        for per_page in (6, 9, 12):
+            response = self.client.post("/api/render/preview", json=dict(deck, per_page=per_page))
+            response.raise_for_status()
+            self.assertEqual(Image.open(io.BytesIO(response.content)).size, (1191, 1684))
+
+    def test_print_png(self):
+        def verify_png(data):
+            with Image.open(io.BytesIO(data)) as image:
+                self.assertEqual(image.size, (2481, 3508))
+                self.assertAlmostEqual(image.info["dpi"][0], 300, places=2)
+                image.verify()
+
+        result = self.client.post("/api/render/png", json=self.deck)
+        result.raise_for_status()
+        verify_png(result.content)
+        multi = dict(self.deck, per_page=6, codes=[f"A0{i}" for i in range(1, 8)])
+        result = self.client.post("/api/render/png", json=multi)
+        result.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+            self.assertEqual(archive.namelist(), ["第01页.png", "第02页.png"])
+            for entry in archive.namelist():
+                verify_png(archive.read(entry))
+
+
+if __name__ == "__main__":
+    unittest.main()
