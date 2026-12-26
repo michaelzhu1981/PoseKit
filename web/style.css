@@ -164,7 +164,7 @@ main { overflow: auto; min-width: 0; padding: 0 var(--gutter) 32px; container-ty
 .added .toggle:hover { background: #5242cc; }
 .list { display: grid; gap: 10px; }
 .list .pose { border-radius: 12px; }
-.list .pose-open { flex-direction: row; align-items: center; gap: 14px; padding: 8px 104px 8px 15px; }
+.list .pose-open { flex-direction: row; justify-content: flex-start; align-items: center; gap: 14px; padding: 8px 104px 8px 15px; }
 .list .art { height: 74px; width: 65px; flex: none; padding: 0; }
 .list .code { position: static; min-width: 40px; }
 .list .caption { padding: 0; width: 130px; flex: none; }
