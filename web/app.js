@@ -5,6 +5,8 @@ const modal = $('#modal');
 const promptBox = $('#prompt');
 const key = 'posekit.draft.v1';
 const numberOrder = new Intl.Collator('en', { numeric: true });
+const compareCode = (a, b) => numberOrder.compare(a.display_code, b.display_code);
+const compareTitle = (a, b) => a.title.localeCompare(b.title, 'zh-CN');
 const blank = () => ({ id: null, title: '人像摆姿速查卡', per_page: 12, codes: [] });
 let draft = blank();
 let poses = [], categories = [], decks = [], visible = [];
@@ -117,9 +119,9 @@ function renderPoses() {
     return match && [p.display_code, p.title, p.step1, p.step2, p.step3, p.eyes, p.camera, groups.get(p.category).name]
       .join(' ').toLowerCase().includes(query);
   });
-  if ($('#sort').value === 'code') visible.sort((a, b) => numberOrder.compare(a.display_code, b.display_code));
+  if ($('#sort').value === 'code') visible.sort(compareCode);
   if ($('#sort').value === 'new') visible.reverse();
-  if ($('#sort').value === 'title') visible.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
+  if ($('#sort').value === 'title') visible.sort(compareTitle);
   $('#heading').textContent = groups.get(filter)?.name || (filter === 'all' ? '全部姿势' : '我的收藏');
   $('#total').textContent = visible.length;
   const all = $('[data-action="all"]');
@@ -151,6 +153,7 @@ function renderDraft(redraw = true) {
   $('#layouts').innerHTML = layouts();
   const count = draft.codes.length;
   $('#count').textContent = $('#mobile-count').textContent = count;
+  $('#selection-sort').disabled = count < 2;
   $('#summary').textContent = `A4 竖版 · 共 ${pages()} 页`;
   for (const action of ['save', 'preview', 'clear']) $(`.builder [data-action="${action}"]`).disabled = !count;
   $('#selected').innerHTML = draft.codes.map((code, i) => {
@@ -188,6 +191,22 @@ function move(code, target) {
   renderDraft(false);
   $(`#selected [data-code="${code}"]`).scrollIntoView({ block: 'nearest' });
 }
+
+$('#selection-sort').onchange = e => {
+  const menu = e.target;
+  const [field, direction] = menu.value.split('-');
+  if (field === 'reverse') {
+    draft.codes.reverse();
+  } else {
+    const compare = field === 'code' ? compareCode : compareTitle;
+    const sign = direction === 'desc' ? -1 : 1;
+    draft.codes.sort((a, b) => sign * compare(byCode.get(a), byCode.get(b)));
+  }
+  toast(field === 'reverse' ? '已反转当前顺序' : `已按${menu.selectedOptions[0].text}排列`);
+  menu.value = '';
+  renderDraft(false);
+  $('#selected').scrollTop = 0;
+};
 
 $('#selected').addEventListener('dragstart', e => {
   const row = e.target.closest('[data-code]');
@@ -496,7 +515,7 @@ async function download(kind, target) {
 function guide() {
   show('guide-dialog', `${heading('使用指南')}<section>
     <h3>01　管理姿势</h3><p>点击插画查看口令、编辑分类或更换图片。编号由分类字母和序号组成，例如 A01 是站姿。修改分类会自动换号，关联的速查卡同步更新。改回原分类可恢复原编号。</p>
-    <h3>02　编排速查卡</h3><p>点 ＋ 加入，点 ✓ 移除。「全部加入」会按当前筛选顺序追加。拖动已选姿势或用上下箭头排序，选择每页 6、9 或 12 式，自动分页。</p>
+    <h3>02　编排速查卡</h3><p>点 ＋ 加入，点 ✓ 移除。「全部加入」会按当前筛选顺序追加。点「已选姿势」旁的「排序」可按编号或名称排列，也可反转当前顺序。拖动或用上下箭头微调。选择每页 6、9 或 12 式，自动分页。</p>
     <h3>03　保存与打印</h3><p>标题可直接修改。保存到「我的速查卡」后可以继续编辑或另存。预览时点击纸张放大，导出 PDF 或 300 DPI PNG。</p>
     <h3>本地存储</h3><p>草稿保留在当前浏览器。资产和已保存的速查卡存放在本机，备份时请保留项目中的 data 和 assets 文件夹。</p>
     </section>`);

@@ -235,7 +235,17 @@ main { overflow: auto; min-width: 0; padding: 0 var(--gutter) 32px; container-ty
 .cells i { height: 3.5px; background: currentColor; opacity: .83; border-radius: .65px; }
 .selection-head { padding: 17px var(--panel-pad) 10px; gap: 8px; }
 .selection-head .counter { color: var(--accent); background: var(--tint); line-height: 20px; padding: 0 7px; border-radius: 6px; }
-.selection-head .quiet:hover { color: #da455e; }
+.selection-head .sort { color: var(--accent); }
+.selection-head .sort select {
+  width: 78px; height: 28px; padding: 0 19px 0 25px; border: none; border-radius: 6px; color: inherit;
+}
+.selection-head .sort select:hover:enabled { background: var(--tint); }
+.selection-head .sort .icon { color: inherit; }
+.selection-head .sort .i-sort { left: 5px; width: 16px; }
+.selection-head .sort .i-down { right: 6px; }
+.selection-head .sort:has(:disabled) { color: var(--muted); opacity: .5; }
+.selection-head select:disabled { cursor: default; }
+.selection-head .quiet:hover:enabled { color: #da455e; }
 #selected { list-style: none; padding: 0 calc(var(--panel-pad) - 6px) 10px; min-height: 0; overflow: auto; flex: 1; }
 #selected li:not(.empty) {
   display: flex; align-items: center; padding: 7px 0 7px 3px; min-height: 67px; gap: 9px;

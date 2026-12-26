@@ -70,6 +70,17 @@
       <div class="selection-head row">
         <h3>已选姿势</h3><span class="counter" id="count">0</span>
         <div class="spacer"></div>
+        <label class="sort"><i data-icon="sort"></i>
+          <select id="selection-sort" aria-label="已选姿势排序" disabled>
+            <option value="" disabled selected hidden>排序</option>
+            <option value="code-asc">编号升序</option>
+            <option value="code-desc">编号降序</option>
+            <option value="title-asc">名称升序</option>
+            <option value="title-desc">名称降序</option>
+            <option value="reverse">反转当前顺序</option>
+          </select>
+          <i data-icon="down"></i>
+        </label>
         <button class="quiet" data-action="clear">清空</button>
       </div>
       <ol id="selected" aria-label="已选姿势，可拖动排序"></ol>
