@@ -155,10 +155,13 @@ def _illustrations(filename):
         yield code, fields, int(number[1:])
 
 
-def _add_illustrations(db, filename):
+def _add_illustrations(db, filename, *, numbered=False):
     codes = []
     for code, fields, _ in _illustrations(filename):
         insert_pose(db, fields, prepare_image(original(code).read_bytes(), seed=True), code)
+        if numbered:
+            # Existing libraries may have assigned the next print number to a personal pose.
+            assign_number(db, code, fields.category)
         codes.append(code)
     return codes
 
@@ -240,7 +243,10 @@ def initialize():
             _refresh_portraits(db, version)
         if version < 4:
             _install_numbers(db)
-            db.execute("PRAGMA user_version=4")
+        if version < 5:
+            codes = _add_illustrations(db, "poses-v3.txt", numbered=True)
+            save_deck(db, Deck(title="人像摆姿速查卡 · 经典篇", per_page=12, codes=codes))
+            db.execute("PRAGMA user_version=5")
 
 
 def _create_original_library(db):
