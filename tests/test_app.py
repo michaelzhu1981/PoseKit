@@ -43,7 +43,16 @@ class PoseKitTest(unittest.TestCase):
     def state(self):
         return self.client.get("/api/library").json()
 
+    def use_classic_library(self):
+        # Simulate a version 5 library with its original 120 poses.
+        with lib.connect() as db:
+            db.execute("DELETE FROM decks WHERE id=5")
+            db.execute("DELETE FROM poses WHERE code GLOB 'T*'")
+            db.execute("DELETE FROM pose_numbers WHERE code GLOB 'T*'")
+            db.execute("PRAGMA user_version=5")
+
     def use_previous_library(self):
+        self.use_classic_library()
         # Recreate the 48-pose database before simulating edits and upgrades.
         with lib.connect() as db:
             db.execute("DELETE FROM decks WHERE id=4")
@@ -60,15 +69,15 @@ class PoseKitTest(unittest.TestCase):
     def test_bundled_poses(self):
         state = self.state()
         categories = {p["code"]: p["category"] for p in state["poses"]}
-        self.assertEqual(len(categories), 120)
+        self.assertEqual(len(categories), 144)
         self.assertEqual(len(state["categories"]), 12)
         prefixes = {c["id"]: c["prefix"] for c in state["categories"]}
         self.assertEqual(list(prefixes.values()), list("ABCDEFGHIJKL"))
         numbers = {p["code"]: p["display_code"] for p in state["poses"]}
-        self.assertEqual(len(set(numbers.values())), 120)
+        self.assertEqual(len(set(numbers.values())), 144)
         for category, prefix in prefixes.items():
             actual = sorted(numbers[key] for key, group in categories.items() if group == category)
-            target = {"A": 20, "L": 0}.get(prefix, 10)
+            target = {"A": 30, "B": 15, "C": 14, "G": 11, "H": 12, "K": 12, "L": 0}.get(prefix, 10)
             self.assertEqual(actual, [f"{prefix}{i:02d}" for i in range(1, target + 1)])
         self.assertEqual([numbers[c] for c in ("B04", "B05", "C03", "C05", "D13", "D15", "D24")],
                          ["K01", "B04", "G01", "H01", "A13", "C03", "K03"])
@@ -94,20 +103,65 @@ class PoseKitTest(unittest.TestCase):
 
     def test_classic_collection(self):
         state = self.state()
-        deck = state["decks"][0]
+        deck = state["decks"][1]
         self.assertEqual(deck["codes"], [f"N{i:02}" for i in range(1, 73)])
         self.assertEqual(deck["per_page"], 12)
         codes = {p["code"]: p["display_code"] for p in state["poses"]}
         for code, fields, number in lib._illustrations("poses-v3.txt"):
             self.assertEqual(codes[code], f"{lib.CATEGORIES[fields.category][0]}{number:02d}")
-        self.assertEqual(len({p["title"] for p in state["poses"]}), 120)
-        self.assertEqual(len({tuple(p[f"step{i}"] for i in (1, 2, 3)) for p in state["poses"]}), 120)
+        self.assertEqual(len({p["title"] for p in state["poses"]}), 144)
+        self.assertEqual(len({tuple(p[f"step{i}"] for i in (1, 2, 3)) for p in state["poses"]}), 144)
         with lib.connect() as db:
-            self.assertEqual(db.execute("SELECT COUNT(DISTINCT thumb) FROM poses").fetchone()[0], 120)
+            self.assertEqual(db.execute("SELECT COUNT(DISTINCT thumb) FROM poses").fetchone()[0], 144)
         for page in range(1, 7):
             self.client.post(f"/api/render/preview?page={page}", json={
                 k: deck[k] for k in ("title", "per_page", "codes")
             }).raise_for_status()
+
+    def test_lines_collection(self):
+        state = self.state()
+        deck = state["decks"][0]
+        self.assertEqual(deck["title"], "人像摆姿速查卡 · 线条篇")
+        self.assertEqual(deck["per_page"], 12)
+        self.assertEqual(deck["codes"], [f"T{i:02}" for i in range(1, 25)])
+        poses = {p["code"]: p for p in state["poses"]}
+        for code, fields, number in lib._illustrations("poses-v4.txt"):
+            self.assertEqual(poses[code]["display_code"], f"{lib.CATEGORIES[fields.category][0]}{number:02d}")
+            self.assertEqual(poses[code]["title"], fields.title)
+            self.assertEqual(poses[code]["category"], fields.category)
+        for page in (1, 2):
+            self.client.post(f"/api/render/preview?page={page}", json={
+                k: deck[k] for k in ("title", "per_page", "codes")
+            }).raise_for_status()
+        self.client.post("/api/decks", json=dict(self.deck, codes=list(poses))).raise_for_status()
+        self.assertEqual(self.client.post("/api/decks", json=dict(
+            self.deck, codes=[*poses, "X99"])).status_code, 422)
+
+    def test_lines_upgrade_is_atomic_and_preserves_local_data(self):
+        self.use_classic_library()
+        self.client.put("/api/poses/N01/favorite?value=true").raise_for_status()
+        self.client.delete("/api/poses/B02").raise_for_status()
+        self.fields["category"] = "standing"
+        uploaded = self.add()
+        self.client.post("/api/decks", json=dict(self.deck, codes=[uploaded, "N01"])).raise_for_status()
+        before = self.state()
+        original = lib.original
+        with patch.object(lib, "original", lambda c: original("missing" if c == "T12" else c)):
+            with self.assertRaises(FileNotFoundError):
+                lib.initialize()
+        with lib.connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        self.assertEqual(self.state(), before)
+        lib.initialize()
+        after = self.state()
+        self.assertEqual(after["poses"][:-24], before["poses"])
+        self.assertEqual(after["decks"][1:], before["decks"])
+        numbers = {p["code"]: p["display_code"] for p in after["poses"]}
+        self.assertEqual((numbers[uploaded], numbers["T01"], numbers["T11"]), ("A21", "A22", "B11"))
+        self.client.delete("/api/poses/T02").raise_for_status()
+        edited = self.state()
+        lib.initialize()
+        self.assertEqual(self.state(), edited)
 
     def test_classic_upgrade_reserves_user_numbers_and_is_atomic(self):
         self.use_previous_library()
@@ -125,8 +179,8 @@ class PoseKitTest(unittest.TestCase):
         self.assertEqual(self.state(), before)
         lib.initialize()
         after = self.state()
-        self.assertEqual(after["poses"][:-72], before["poses"])
-        self.assertEqual(after["decks"][1:], before["decks"])
+        self.assertEqual(after["poses"][:-96], before["poses"])
+        self.assertEqual(after["decks"][2:], before["decks"])
         numbers = {p["code"]: p["display_code"] for p in after["poses"]}
         self.assertEqual((numbers[uploaded], numbers["N19"], numbers["N25"]), ("D04", "D05", "D11"))
         self.assertEqual(numbers["N01"], "A14")
@@ -162,9 +216,9 @@ class PoseKitTest(unittest.TestCase):
                 self.assertEqual(lib.list_decks(db), before["decks"])
             lib.initialize()
             after = self.state()
-            self.assertEqual(after["poses"][:-96], before["poses"])
-            self.assertEqual(after["decks"][2:], before["decks"])
-            self.assertEqual([len(d["codes"]) for d in after["decks"][:2]], [72, 24])
+            self.assertEqual(after["poses"][:-120], before["poses"])
+            self.assertEqual(after["decks"][3:], before["decks"])
+            self.assertEqual([len(d["codes"]) for d in after["decks"][:3]], [24, 72, 24])
             self.assertEqual(self.client.get(f"/api/poses/{uploaded}/image").status_code, 200)
             self.client.delete("/api/poses/D03").raise_for_status()
             edited = self.state()
@@ -188,7 +242,7 @@ class PoseKitTest(unittest.TestCase):
         lib.initialize()
         after = self.state()
         poses = {p["code"]: p for p in after["poses"]}
-        self.assertEqual(after["decks"][1:], before_decks)
+        self.assertEqual(after["decks"][2:], before_decks)
         self.assertNotIn("C06", poses)
         self.assertEqual(poses["D01"], dict(defaults["D01"], eyes="看窗外", category="other",
                                             display_code="L01", favorite=True, version=2))
@@ -222,8 +276,8 @@ class PoseKitTest(unittest.TestCase):
             db.execute("PRAGMA user_version=3")
         lib.initialize()
         after = self.state()
-        self.assertEqual(after["poses"][:-72], before["poses"])
-        self.assertEqual(after["decks"][1:], before["decks"])
+        self.assertEqual(after["poses"][:-96], before["poses"])
+        self.assertEqual(after["decks"][2:], before["decks"])
         self.assertEqual(numbers()["B04"], "D04")
         self.assertEqual(numbers()[uploaded], "D05")
         self.client.delete(f"/api/poses/{uploaded}").raise_for_status()
@@ -234,7 +288,7 @@ class PoseKitTest(unittest.TestCase):
         self.assertEqual(numbers()["B04"], "D04")
         another = self.add()
         self.assertEqual(numbers()[another], "D13")
-        self.assertEqual(self.state()["decks"][1]["codes"], ["B04"])
+        self.assertEqual(self.state()["decks"][2]["codes"], ["B04"])
 
     def test_lifecycle_and_references(self):
         code = self.add()
@@ -261,10 +315,10 @@ class PoseKitTest(unittest.TestCase):
         self.client.delete(url).raise_for_status()
         lib.initialize()
         state = self.state()
-        self.assertEqual(len(state["decks"]), 5)
+        self.assertEqual(len(state["decks"]), 6)
         self.assertEqual(state["decks"][0]["codes"], ["C05", "B02"])
         self.client.delete(deck_url).raise_for_status()
-        self.assertEqual(len(self.state()["decks"]), 4)
+        self.assertEqual(len(self.state()["decks"]), 5)
         self.assertNotEqual(self.add(), code)
 
     def test_invalid_inputs(self):
@@ -277,7 +331,7 @@ class PoseKitTest(unittest.TestCase):
             data = {"fields": json.dumps(dict(self.fields, category=category))}
             response = self.client.post("/api/poses", data=data, files={"image": image})
             self.assertEqual(response.status_code, 422)
-        self.assertEqual(len(self.state()["poses"]), 120)
+        self.assertEqual(len(self.state()["poses"]), 144)
         self.assertEqual(self.client.post("/api/render/preview?page=2", json=self.deck).status_code, 422)
 
     def test_preview_and_pdf(self):

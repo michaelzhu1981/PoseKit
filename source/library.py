@@ -63,7 +63,7 @@ class Deck(Fields):
     title: str = Field(min_length=1, max_length=28)
     per_page: Literal[6, 9, 12]
     codes: list[Annotated[str, StringConstraints(pattern=r"^[A-Z][0-9]{2,8}$")]] = Field(
-        min_length=1, max_length=120
+        min_length=1, max_length=144
     )
 
     @field_validator("codes")
@@ -246,7 +246,10 @@ def initialize():
         if version < 5:
             codes = _add_illustrations(db, "poses-v3.txt", numbered=True)
             save_deck(db, Deck(title="人像摆姿速查卡 · 经典篇", per_page=12, codes=codes))
-            db.execute("PRAGMA user_version=5")
+        if version < 6:
+            codes = _add_illustrations(db, "poses-v4.txt", numbered=True)
+            save_deck(db, Deck(title="人像摆姿速查卡 · 线条篇", per_page=12, codes=codes))
+            db.execute("PRAGMA user_version=6")
 
 
 def _create_original_library(db):

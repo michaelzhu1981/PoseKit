@@ -4,6 +4,7 @@ const $ = selector => document.querySelector(selector);
 const modal = $('#modal');
 const promptBox = $('#prompt');
 const key = 'posekit.draft.v1';
+const maxDeckSize = 144;
 const numberOrder = new Intl.Collator('en', { numeric: true });
 const compareCode = (a, b) => numberOrder.compare(a.display_code, b.display_code);
 const compareTitle = (a, b) => a.title.localeCompare(b.title, 'zh-CN');
@@ -176,7 +177,7 @@ function renderDraft(redraw = true) {
 function toggle(code) {
   if (selected(code)) draft.codes = draft.codes.filter(c => c !== code);
   else {
-    if (draft.codes.length >= 120) throw new Error('一套速查卡最多加入 120 个姿势');
+    if (draft.codes.length >= maxDeckSize) throw new Error(`一套速查卡最多加入 ${maxDeckSize} 个姿势`);
     draft.codes.push(code);
   }
   renderDraft();
@@ -554,7 +555,7 @@ async function act(target) {
     }
     case 'all': {
       const codes = [...new Set([...draft.codes, ...visible.map(p => p.code)])];
-      if (codes.length > 120) throw new Error('一套最多 120 式，请缩小筛选范围');
+      if (codes.length > maxDeckSize) throw new Error(`一套最多 ${maxDeckSize} 式，请缩小筛选范围`);
       toast(`已加入 ${codes.length - draft.codes.length} 个姿势`);
       draft.codes = codes;
       renderDraft();
