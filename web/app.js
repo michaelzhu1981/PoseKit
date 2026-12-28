@@ -4,7 +4,7 @@ const $ = selector => document.querySelector(selector);
 const modal = $('#modal');
 const promptBox = $('#prompt');
 const key = 'posekit.draft.v1';
-const maxDeckSize = 144;
+const maxDeckSize = 160;
 const numberOrder = new Intl.Collator('en', { numeric: true });
 const compareCode = (a, b) => numberOrder.compare(a.display_code, b.display_code);
 const compareTitle = (a, b) => a.title.localeCompare(b.title, 'zh-CN');

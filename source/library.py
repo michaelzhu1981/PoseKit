@@ -63,7 +63,7 @@ class Deck(Fields):
     title: str = Field(min_length=1, max_length=28)
     per_page: Literal[6, 9, 12]
     codes: list[Annotated[str, StringConstraints(pattern=r"^[A-Z][0-9]{2,8}$")]] = Field(
-        min_length=1, max_length=144
+        min_length=1, max_length=160
     )
 
     @field_validator("codes")
@@ -207,10 +207,14 @@ def _refresh_portraits(db, version):
         "D15": "倚墙枕腕 右侧靠墙站 右臂屈起贴墙 头轻靠右手腕 低头看脚边 正面平拍",
         "D18": "转身甩发 右脚站稳 左脚点地转身 双臂顺势摆动 笑看右侧 斜前方连拍",
     }
-    cues = ("title", "step1", "step2", "step3", "eyes", "camera")
     sources = list(_illustrations("poses.txt"))
     if version >= 2:
         sources.extend(_illustrations("poses-v2.txt"))
+    _refresh_illustrations(db, sources, previous)
+
+
+def _refresh_illustrations(db, sources, previous):
+    cues = ("title", "step1", "step2", "step3", "eyes", "camera")
     for code, fields, _ in sources:
         if code not in previous:
             continue
@@ -249,7 +253,33 @@ def initialize():
         if version < 6:
             codes = _add_illustrations(db, "poses-v4.txt", numbered=True)
             save_deck(db, Deck(title="人像摆姿速查卡 · 线条篇", per_page=12, codes=codes))
-            db.execute("PRAGMA user_version=6")
+        if version < 7:
+            codes = _add_illustrations(db, "poses-v5.txt", numbered=True)
+            save_deck(db, Deck(title="人像摆姿速查卡 · 线条篇补充", per_page=9, codes=codes))
+        if 5 <= version < 8:
+            _refresh_illustrations(db, _illustrations("poses-v3.txt"), {
+                "N19": "分膝搭肘 分脚蹲低 双肘分别搭在膝上 双手在膝间轻握 抬眼看镜头 正面略俯拍",
+                "N23": "低蹲摊手 两脚错开蹲下 左手搭在左膝上 右手掌心朝上前伸 顺着手望出去 斜前方略俯拍",
+            })
+        if 5 <= version < 9:
+            _refresh_illustrations(db, _illustrations("poses-v3.txt"), {
+                "N20": "蹲姿伸腿 屈右腿蹲低 左腿前伸脚跟落地 双手搭在右膝上 转脸看镜头 侧前方低机位",
+            })
+        if 5 <= version < 11:
+            old_walk = ("提袋浅笑 左手提购物袋 交叉迈小步 右手指尖轻触嘴角 看向左侧浅笑 正前方跟拍"
+                        if version == 10 else
+                        "提袋掩笑 左手提购物袋 交叉迈小步 右手轻掩嘴 低头笑起来 正前方跟拍")
+            _refresh_illustrations(db, _illustrations("poses-v3.txt"), {"N45": old_walk})
+        if 5 <= version < 12:
+            _refresh_illustrations(db, _illustrations("poses-v3.txt"), {
+                "N42": "插兜阔步 双手插进前兜 挺胸向前迈大步 前脚跟先落地 平视前方 侧面低位连拍",
+            })
+        if 5 <= version < 13:
+            _refresh_illustrations(db, _illustrations("poses-v3.txt"), {
+                "N18": "贴墙举掌 背贴墙分脚站 两肘向外抬平 双手在耳旁贴墙 望向左侧 正面平拍",
+            })
+        if version < 13:
+            db.execute("PRAGMA user_version=13")
 
 
 def _create_original_library(db):
